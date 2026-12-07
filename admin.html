@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>لوحة تحكم جوان للهدايا</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f3f0;color:#292929;font-family:Arial,sans-serif}
+header{background:#292929;color:white;padding:20px;text-align:center}
+header h2{margin:0}
+.container{max-width:850px;margin:25px auto;padding:15px}
+.card{background:white;padding:22px;border-radius:14px;margin-bottom:20px;box-shadow:0 3px 15px #0000000b}
+h3{margin-top:0}
+input,textarea,button{font:inherit;width:100%;padding:12px;margin:7px 0;border-radius:8px}
+input,textarea{border:1px solid #ddd;background:#fff}
+textarea{min-height:85px;resize:vertical}
+button{border:0;background:#292929;color:white;cursor:pointer}
+button:disabled{opacity:.5}
+.secondary{background:#777}
+.danger{background:#a83232}
+.success{background:#657d69}
+.product{display:flex;align-items:center;gap:13px;border-bottom:1px solid #eee;padding:13px 0}
+.product img{width:75px;height:75px;object-fit:cover;border-radius:9px}
+.details{flex:1;min-width:0}
+.details p{margin:5px 0;color:#777;font-size:14px}
+.actions{display:flex;gap:6px;flex-wrap:wrap}
+.actions button{width:auto;padding:8px 12px;font-size:13px}
+.hidden{display:none}
+#message{padding:10px;color:#8a3333}
+label{display:block;margin-top:10px;font-size:14px}
+</style>
+</head>
+<body>
+
+<header>
+<h2>Jwan Gifts | جوان للهدايا</h2>
+<p>لوحة إدارة المتجر</p>
+</header>
+
+<div class="container">
+
+<section id="loginBox" class="card">
+<h3>تسجيل دخول المشرفة</h3>
+<input id="email" type="email" placeholder="البريد الإلكتروني">
+<input id="password" type="password" placeholder="كلمة المرور">
+<button onclick="login()">دخول</button>
+<p id="loginMessage"></p>
+</section>
+
+<section id="dashboard" class="hidden">
+
+<div class="card">
+<h3 id="formTitle">إضافة منتج جديد</h3>
+<input id="productName" placeholder="اسم المنتج">
+<textarea id="description" placeholder="وصف المنتج"></textarea>
+<input id="price" type="number" min="0" step="0.01" placeholder="السعر">
+<input id="category" placeholder="التصنيف">
+<label>صورة المنتج</label>
+<input id="image" type="file" accept="image/jpeg,image/png,image/webp">
+<button id="saveButton" onclick="saveProduct()">حفظ المنتج</button>
+<button id="cancelButton" class="secondary hidden" onclick="resetForm()">إلغاء التعديل</button>
+<p id="formMessage"></p>
+</div>
+
+<div class="card">
+<h3>منتجات المتجر</h3>
+<div id="productsList">جارٍ تحميل المنتجات...</div>
+</div>
+
+<button class="secondary" onclick="logout()">تسجيل الخروج</button>
+</section>
+
+</div>
+
+<script>
+const SUPABASE_URL = 'https://xesqldksogkzjpvzfkja.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_L7f9GyxUEo71L94SfamOKg_sO2MlDpi';
+
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+let editingId = null;
+let currentImage = null;
+
+async function login(){
+  const email = document.getElementById('email').value.trim();
+  const password = document.getElementById('password').value;
+  const message = document.getElementById('loginMessage');
+
+  message.textContent = 'جارٍ تسجيل الدخول...';
+
+  const {error} = await db.auth.signInWithPassword({email,password});
+
+  if(error){
+    message.textContent = 'تعذر الدخول: ' + error.message;
+    return;
+  }
+
+  await checkAdmin();
+}
+
+async function checkAdmin(){
+  const {data:{user}} = await db.auth.getUser();
+
+  if(!user){
+    showLogin();
+    return;
+  }
+
+  const {data,isError} = await db.rpc('is_admin');
+
+  if(isError || data !== true){
+    await db.auth.signOut();
+    showLogin();
+    document.getElementById('loginMessage').textContent =
+      'هذا الحساب ليس لديه صلاحية المشرفة.';
+    return;
+  }
+
+  document.getElementById('loginBox').classList.add('hidden');
+  document.getElementById('dashboard').classList.remove('hidden');
+  loadProducts();
+}
+
+function showLogin(){
+  document.getElementById('dashboard').classList.add('hidden');
+  document.getElementById('loginBox').classList.remove('hidden');
+}
+
+async function logout(){
+  await db.auth.signOut();
+  showLogin();
+}
+
+async function loadProducts(){
+  const list = document.getElementById('productsList');
+  list.textContent = 'جارٍ تحميل المنتجات...';
+
+  const {data,error} = await db
+    .from('products')
+    .select('*')
+    .order('created_at',{ascending:false});
+
+  if(error){
+    list.textContent = 'حدث خطأ أثناء تحميل المنتجات: ' + error.message;
+    return;
+  }
+
+  if(!data.length){
+    list.textContent = 'لا توجد منتجات حتى الآن.';
+    return;
+  }
+
+  list.innerHTML = '';
+
+  data.forEach(p=>{
+    const item = document.createElement('div');
+    item.className = 'product';
+
+    const img = document.createElement('img');
+    img.src = p.image_url || '';
+    img.alt = p.name;
+
+    const details = document.createElement('div');
+    details.className = 'details';
+
+    const name = document.createElement('strong');
+    name.textContent = p.name;
+
+    const price = document.createElement('p');
+    price.textContent = 'السعر: ' + p.price;
+
+    const status = document.createElement('p');
+    status.textContent = p.active ? 'ظاهر في المتجر' : 'مخفي من المتجر';
+
+    details.append(name,price,status);
+
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+
+    const edit = document.createElement('button');
+    edit.textContent = 'تعديل';
+    edit.className = 'success';
+    edit.onclick = ()=>editProduct(p);
+
+    const toggle = document.createElement('button');
+    toggle.textContent = p.active ? 'إخفاء' : 'إظهار';
+    toggle.className = 'secondary';
+    toggle.onclick = ()=>toggleProduct(p);
+
+    const del = document.createElement('button');
+    del.textContent = 'حذف';
+    del.className = 'danger';
+    del.onclick = ()=>deleteProduct(p);
+
+    actions.append(edit,toggle,del);
+    item.append(img,details,actions);
+    list.appendChild(item);
+  });
+}
+
+async function saveProduct(){
+  const name = document.getElementById('productName').value.trim();
+  const description = document.getElementById('description').value.trim();
+  const price = document.getElementById('price').value;
+  const category = document.getElementById('category').value.trim();
+  const file = document.getElementById('image').files[0];
+  const message = document.getElementById('formMessage');
+  const button = document.getElementById('saveButton');
+
+  if(!name || price === '' || Number(price)<0){
+    message.textContent = 'يرجى إدخال اسم المنتج وسعر صحيح.';
+    return;
+  }
+
+  button.disabled = true;
+  message.textContent = 'جارٍ الحفظ...';
+
+  try{
+    let imageUrl = currentImage;
+
+    if(file){
+      if(!['image/jpeg','image/png','image/webp'].includes(file.type)){
+        throw new Error('نوع الصورة غير مسموح.');
+      }
+
+      if(file.size > 5*1024*1024){
+        throw new Error('حجم الصورة أكبر من 5 ميجابايت.');
+      }
+
+      const ext = file.name.split('.').pop().toLowerCase();
+      const path = Date.now() + '-' + Math.random().toString(36).slice(2) + '.' + ext;
+
+      const {error:uploadError} = await db.storage
+        .from('product-images')
+        .upload(path,file,{contentType:file.type});
+
+      if(uploadError) throw uploadError;
+
+      const {data:urlData} = db.storage
+        .from('product-images')
+        .getPublicUrl(path);
+
+      imageUrl = urlData.publicUrl;
+    }
+
+    const product = {
+      name,
+      description,
+      price:Number(price),
+      category,
+      image_url:imageUrl
+    };
+
+    let result;
+
+    if(editingId){
+      result = await db.from('products').update(product).eq('id',editingId);
+    }else{
+      result = await db.from('products').insert(product);
+    }
+
+    if(result.error) throw result.error;
+
+    message.textContent = 'تم حفظ المنتج بنجاح.';
+    resetForm();
+    loadProducts();
+
+  }catch(error){
+    message.textContent = 'تعذر الحفظ: ' + error.message;
+  }finally{
+    button.disabled = false;
+  }
+}
+
+function editProduct(p){
+  editingId = p.id;
+  currentImage = p.image_url;
+
+  document.getElementById('productName').value = p.name;
+  document.getElementById('description').value = p.description || '';
+  document.getElementById('price').value = p.price;
+  document.getElementById('category').value = p.category || '';
+  document.getElementById('image').value = '';
+
+  document.getElementById('formTitle').textContent = 'تعديل المنتج';
+  document.getElementById('saveButton').textContent = 'حفظ التعديلات';
+  document.getElementById('cancelButton').classList.remove('hidden');
+
+  window.scrollTo({top:0,behavior:'smooth'});
+}
+
+function resetForm(){
+  editingId = null;
+  currentImage = null;
+
+  document.getElementById('productName').value = '';
+  document.getElementById('description').value = '';
+  document.getElementById('price').value = '';
+  document.getElementById('category').value = '';
+  document.getElementById('image').value = '';
+
+  document.getElementById('formTitle').textContent = 'إضافة منتج جديد';
+  document.getElementById('saveButton').textContent = 'حفظ المنتج';
+  document.getElementById('cancelButton').classList.add('hidden');
+  document.getElementById('formMessage').textContent = '';
+}
+
+async function toggleProduct(p){
+  const {error} = await db.from('products')
+    .update({active:!p.active}).eq('id',p.id);
+
+  if(error) alert('حدث خطأ: '+error.message);
+  else loadProducts();
+}
+
+async function deleteProduct(p){
+  if(!confirm('هل أنتِ متأكدة من حذف هذا المنتج؟')) return;
+
+  const {error} = await db.from('products').delete().eq('id',p.id);
+
+  if(error){
+    alert('تعذر الحذف: '+error.message);
+  }else{
+    loadProducts();
+  }
+}
+
+db.auth.getSession().then(({data})=>{
+  if(data.session) checkAdmin();
+});
+
+db.auth.onAuthStateChange((event,session)=>{
+  if(event === 'SIGNED_OUT') showLogin();
+});
+</script>
+</body>
+</html>
